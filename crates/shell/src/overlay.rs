@@ -428,9 +428,9 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
-                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
-                    let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
+                    let jump = matches!(p.what, What::Menu(_) | What::Windows(_)) && s.what != p.what;
+                    let quick = s.what == p.what;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
@@ -442,7 +442,11 @@ impl Overlay {
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
+                    let time = match p.what {
+                        What::Switcher => motion.popover().mul_f32(0.6),
+                        What::Windows(_) => Duration::ZERO,
+                        _ => motion.popover(),
+                    };
                     s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
                     *slot = Some(s);
                 }
@@ -572,7 +576,16 @@ impl Overlay {
         let list = self.wanted_pictures();
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
-        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        // The windows of an app are there at once, so only a panel that is still moving has to be waited for.
+        let at_once = self.pop.as_ref().is_some_and(|s| matches!(s.what, What::Windows(_)));
+        let delay = match self.sheet {
+            Some(_) => motion.content_out() / 2,
+            None if at_once => there,
+            None => motion.popover().max(there),
+        };
+        if delay.is_zero() && !list.is_empty() {
+            self.thumbs.show(&list, 9.0 * self.scale);
+        }
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
             ThumbPlan::Clear => {
                 self.thumbs.clear();

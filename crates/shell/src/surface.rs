@@ -851,7 +851,8 @@ impl Surface {
                 next.ring = Some(f);
             }
             next.paint(cx, &self.glass, what, r, false)?;
-            let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+            // The pictures of windows do not fade, so nothing around them does.
+            let (out, into) = if matches!(what, What::Windows(_)) { (Duration::ZERO, Duration::ZERO) } else { (cx.motion.content_out(), cx.motion.content_in()) };
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
