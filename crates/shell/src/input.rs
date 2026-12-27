@@ -299,7 +299,11 @@ impl App {
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() {
             // Pictures of windows are what was asked for by pointing there; a name can wait.
-            self.after(Tick::Tip, if calling { rest } else { 160 });
+            if calling {
+                self.after(Tick::Tip, rest);
+            } else {
+                self.show_tip();
+            }
         } else if windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
