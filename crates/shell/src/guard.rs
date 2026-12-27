@@ -1,5 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
-//! Windows taskbar comes back.
+//! Windows taskbar comes back, and covered windows may stop painting again.
+use smooth_compose::beacon;
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -10,27 +11,41 @@ use windows::Win32::System::Threading::*;
 
 /// What a program that has panicked ends with.
 pub const PANIC: u32 = 101;
+/// Time for others to notice what has changed.
+const SETTLE: Duration = Duration::from_secs(2);
 
-fn spawn(how: &str, pid: u32) {
+fn spawn(how: &str, pid: u32, trial: bool) {
     if let Ok(exe) = std::env::current_exe() {
+        let mut cmd = Command::new(exe);
+        cmd.args([how, &pid.to_string()]);
+        if trial {
+            cmd.arg("--try");
+        }
         // Its own process group, so closing a console does not take it along.
-        let _ = Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
+        let _ = cmd.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
     }
 }
-pub fn start() {
-    spawn("--guard", std::process::id());
+pub fn start(trial: bool) {
+    spawn("--guard", std::process::id(), trial);
 }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it.
-pub fn detach(pid: u32) {
-    spawn("--watch", pid);
+pub fn detach(pid: u32, trial: bool) {
+    spawn("--watch", pid, trial);
 }
 
-/// The guard itself.
-pub fn watch(pid: u32) {
+/// The guard itself. After a trial there is no taskbar to give back and nothing to start again.
+pub fn watch(pid: u32, trial: bool) {
+    // Explorer may never answer, so this does not wait for it. The taskbar comes back even if the thread cannot start.
+    let clean = || std::thread::Builder::new().spawn(|| beacon::reset(SETTLE));
     let code = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return taskbar::restore();
+            let reset = clean();
+            if !trial {
+                taskbar::restore();
+            }
+            let _ = reset.map(|r| r.join());
+            return;
         };
         // Holds almost nothing in memory while it waits.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
@@ -41,12 +56,19 @@ pub fn watch(pid: u32) {
         let _ = CloseHandle(p);
         (code, util::now() - started)
     };
-    // The next copy may be there already. It looks after the taskbar itself.
-    if !running() {
-        taskbar::restore();
+    let reset = clean();
+    if !trial {
+        // The next copy may be there already. It looks after the taskbar itself.
+        if !running() {
+            taskbar::restore();
+        }
+        std::thread::sleep(SETTLE);
+    }
+    let _ = reset.map(|r| r.join());
+    if trial {
+        return;
     }
     let second = Duration::from_secs(1);
-    std::thread::sleep(second * 2);
     taskbar::settle();
     // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
     let (code, lived) = code;
