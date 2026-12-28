@@ -543,14 +543,15 @@ impl Page {
         }
         Ok(())
     }
-    /// Hold a sprite under the pointer, in front of the others.
-    pub fn carry(&mut self, key: &str, x: f32, k: f32) -> Result<()> {
+    /// Hold a sprite under the pointer, in front of the others. Without `y` it stays in its row.
+    pub fn carry(&mut self, key: &str, x: f32, y: Option<f32>, k: f32) -> Result<()> {
         if self.held.as_deref() != Some(key) {
             self.held = Some(key.into());
             self.raise_held()?;
         }
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            let y = y.map_or(s.r.y, |y| y - s.r.h / 2.0);
+            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (y * k).round(), None)?;
         }
         Ok(())
     }
