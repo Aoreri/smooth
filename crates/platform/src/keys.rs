@@ -213,10 +213,11 @@ impl Machine {
                     let active = std::mem::replace(&mut self.win, false);
                     // Still holding an Alt that came after Win, even one whose press passed for a repeat above.
                     self.used |= self.held_alt && !self.with;
-                    if active && !self.used && (self.kept || !self.with && (on.win || on.win_only)) {
+                    // In a game Ctrl or Shift is often held for the game itself.
+                    if active && !self.used && (self.kept || on.win_only || on.win && !self.with) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
-                        if !self.kept {
+                        if !self.kept && !self.with {
                             out.key = Some(Key::Win);
                         }
                     }
@@ -323,14 +324,21 @@ thread_local! {
 
 const OURS: usize = 0x534d_4f4f;
 
-fn should_probe_deaf(vk: u16, down: bool, win_held: bool, other_mod_held: bool, want_win: bool) -> bool {
-    down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && want_win && !win_held && !other_mod_held
+/// Windows did not take the last key that we slipped in, see `On::deaf`.
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether to try out if Windows takes our keys before it sees Win. Other programs see that key too, and some lose the next
+/// letter over it. So only in a game, and outside of one after Windows has refused a key.
+fn should_probe_deaf(vk: u16, down: bool, win_held: bool, other_mod_held: bool, on: &On, refused: bool) -> bool {
+    down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !win_held && (on.win_only || on.win && refused && !other_mod_held)
 }
 
 /// False if Windows did not take it.
 fn mask_key() -> bool {
     const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
-    unsafe { SendInput(&[press(NOTHING, false), press(NOTHING, true)], size_of::<INPUT>() as i32) == 2 }
+    let taken = unsafe { SendInput(&[press(NOTHING, false), press(NOTHING, true)], size_of::<INPUT>() as i32) == 2 };
+    REFUSED.store(!taken, Relaxed);
+    taken
 }
 
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
@@ -381,7 +389,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                     let other_mod = h.ctrl || h.alt || h.shift || m.alt || m.shift || m.down[VK_LCONTROL.0 as usize] || m.down[VK_RCONTROL.0 as usize];
-                    should_probe_deaf(vk, down, m.win, other_mod, on.win || on.win_only)
+                    should_probe_deaf(vk, down, m.win, other_mod, &on, REFUSED.load(Relaxed))
                 });
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
@@ -769,17 +777,34 @@ mod tests {
         }
     }
     #[test]
-    fn deaf_probe_runs_only_on_fresh_lone_win_press() {
+    fn no_key_is_tried_out_where_windows_takes_them() {
+        let game = On { win_only: true, win: false, ..ALL };
+        let off = On { win: false, ..ALL };
         for win in [LWIN, VK_RWIN.0] {
-            assert!(should_probe_deaf(win, true, false, false, true));
-            assert!(!should_probe_deaf(win, true, false, false, false));
-            assert!(!should_probe_deaf(win, true, false, true, true));
-            assert!(!should_probe_deaf(win, true, true, false, true));
-            assert!(!should_probe_deaf(win, false, false, false, true));
+            // Win+Space on the desktop: nothing extra for the program that is typed into.
+            assert!(!should_probe_deaf(win, true, false, false, &ALL, false));
+            // After a game that is still running refused one.
+            assert!(should_probe_deaf(win, true, false, false, &ALL, true));
+            assert!(!should_probe_deaf(win, true, false, true, &ALL, true), "Ctrl+Win belongs to others");
+            for refused in [false, true] {
+                assert!(should_probe_deaf(win, true, false, false, &game, refused));
+                assert!(should_probe_deaf(win, true, false, true, &game, refused), "Ctrl held for the game");
+                assert!(!should_probe_deaf(win, true, false, false, &off, refused));
+                for on in [&ALL, &game] {
+                    assert!(!should_probe_deaf(win, true, true, false, on, refused), "held");
+                    assert!(!should_probe_deaf(win, false, false, false, on, refused), "let go");
+                }
+            }
         }
         for other in [VK_LCONTROL.0, 0x41] {
-            assert!(!should_probe_deaf(other, true, false, false, true));
+            assert!(!should_probe_deaf(other, true, false, false, &game, true));
         }
+    }
+    #[test]
+    fn win_with_ctrl_held_opens_nothing_in_a_game() {
+        let game = On { win_only: true, win: false, ..ALL };
+        let v = run(&mut Machine::default(), &game, &[(VK_LCONTROL.0, true), (LWIN, true), (LWIN, false), (VK_LCONTROL.0, false)]);
+        assert_eq!(v[2], Verdict { swallow: false, mask: true, key: None });
     }
     #[test]
     fn everything_off_changes_nothing() {
