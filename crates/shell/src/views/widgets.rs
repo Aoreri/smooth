@@ -551,7 +551,7 @@ mod tests {
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.owner.insert(1, "Player".into());
-        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, on_top: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
@@ -619,7 +619,7 @@ mod tests {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         for (hwnd, minimized) in [(1, false), (2, true)] {
             st.owner.insert(hwnd, "Notes".into());
-            st.wins.push(Win { hwnd, title: "Notes".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 1 });
+            st.wins.push(Win { hwnd, title: "Notes".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, on_top: false, monitor: 1 });
         }
         let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
         let gfx = smooth_compose::Gfx::new().unwrap();

@@ -43,6 +43,13 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// The windows a click on an app goes through, out of all of its own and whether each stays on top. One that does, such as
+/// a video in a small window, is always in front, so it would be taken for the last used. It counts only when there is no other.
+pub fn to_click(windows: &[(isize, bool)]) -> Vec<isize> {
+    let all_on_top = windows.iter().all(|w| w.1);
+    windows.iter().filter(|w| all_on_top || !w.1).map(|w| w.0).collect()
+}
+
 /// Window `h` is in use now. `recent` are the windows by when they were used, the last one first.
 pub fn used(recent: &mut Vec<isize>, h: isize) {
     if recent.first() != Some(&h) {
@@ -211,6 +218,12 @@ mod tests {
         // Already in front: that one stays, instead of the next one coming or it being put away.
         assert_eq!(to_show(&[1], 1), Some(1));
         assert_eq!(to_show(&[1, 2], 2), Some(2));
+    }
+    #[test]
+    fn a_click_goes_to_the_browser_and_not_to_its_video() {
+        assert_eq!(to_click(&[(1, true), (2, false), (3, false)]), [2, 3]);
+        assert_eq!(to_click(&[(1, true), (4, true)]), [1, 4], "nothing else to go to");
+        assert_eq!(to_click(&[]), [0; 0]);
     }
     #[test]
     fn a_window_on_top_does_not_take_the_place_of_the_last_used_one() {
