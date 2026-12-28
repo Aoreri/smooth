@@ -404,7 +404,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
-                let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                // `held` can be behind when keys follow each other quickly; the event itself knows about Alt.
+                let alt = held(VK_MENU) || k.flags.contains(LLKHF_ALTDOWN);
+                let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt, shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
                 let probe = STATE.with_borrow_mut(|(m, post)| {
                     m.agree(vk, h, k.time);
                     if on.switching && !m.alt && !h.alt {
@@ -428,6 +430,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // Before the shell gets to it, so the next key already goes to the switcher.
                         if matches!(key, Key::Switch(_)) {
                             SWITCHING.store(true, Relaxed);
+                        } else if key == Key::SwitchDone {
+                            // Here, because the shell may only get to it when Alt+Tab is held again.
+                            SWITCHING.store(false, Relaxed);
                         }
                         p(key);
                     }

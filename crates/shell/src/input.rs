@@ -1128,6 +1128,12 @@ impl App {
                     self.st.drafts.remove(&Field::Filter);
                     // A quick press switches at once, without showing anything.
                     self.after(Tick::Switcher, 90);
+                    // From the desktop or one of our panels the first window is the one to go to, not the second.
+                    let front = wins::foreground();
+                    if !back && self.st.switch.first().is_some_and(|h| *h != front && *h != wins::root_owner(front)) {
+                        self.dirty |= topic::VIEW;
+                        return;
+                    }
                 }
                 self.choose(if back { -1 } else { 1 });
             }
@@ -1135,6 +1141,8 @@ impl App {
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
+                // Alt is up, and `SWITCHING` may already be about the next time it is held.
+                self.switch_all.clear();
                 self.end_switch(to.is_none());
                 if let Some(h) = to {
                     wins::activate(h);
@@ -1187,7 +1195,9 @@ impl App {
     }
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
-        keys::SWITCHING.store(false, Relaxed);
+        if !self.switch_all.is_empty() {
+            keys::SWITCHING.store(false, Relaxed);
+        }
         self.st.switch.clear();
         self.switch_all.clear();
     }
@@ -1209,11 +1219,15 @@ impl App {
                 }
                 return;
             }
-            VK_RETURN => return self.key(keys::Key::SwitchDone),
+            VK_RETURN => {
+                keys::SWITCHING.store(false, Relaxed);
+                return self.key(keys::Key::SwitchDone);
+            }
             VIRTUAL_KEY(0x31..=0x39) if !filter => {
                 let i = (k.0 - VK_1.0) as usize;
                 if i < self.st.switch.len() {
                     self.st.selected = i;
+                    keys::SWITCHING.store(false, Relaxed);
                     self.key(keys::Key::SwitchDone);
                 }
                 return;
