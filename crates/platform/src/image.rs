@@ -187,6 +187,17 @@ fn premultiply(p: &mut Pixels) {
         }
     }
 }
+/// A black and white icon has no colours, only a mask of twice its height: what is transparent, and under it what is white.
+fn from_mask(m: &Pixels) -> Option<Pixels> {
+    let (transparent, white) = m.bgra.split_at(m.bgra.len() / 2);
+    let bgra = transparent.as_chunks::<4>().0.iter().zip(white.as_chunks::<4>().0).flat_map(|(t, w)| match (t[0] != 0, w[0] != 0) {
+        (true, false) => [0; 4],
+        (false, false) => [0, 0, 0, 255],
+        // Transparent and white means inverted, which a picture cannot do.
+        _ => [255; 4],
+    });
+    (m.h >= 2 && m.h % 2 == 0).then(|| Pixels { w: m.w, h: m.h / 2, bgra: bgra.collect() })
+}
 pub fn from_hicon(icon: HICON) -> Option<Pixels> {
     unsafe {
         let mut i = ICONINFO::default();
@@ -195,7 +206,7 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         let mask = from_hbitmap(i.hbmMask);
         let _ = DeleteObject(i.hbmColor.into());
         let _ = DeleteObject(i.hbmMask.into());
-        let mut p = color?;
+        let Some(mut p) = color else { return from_mask(&mask?) };
         if p.bgra.as_chunks::<4>().0.iter().all(|q| q[3] == 0) {
             // An old icon without alpha: the mask says what is transparent.
             let m = mask?;
@@ -289,5 +300,14 @@ mod tests {
         p.blur(6);
         assert!(p.bgra.iter().all(|v| *v == 100));
         assert_eq!(p.shrink(4, 4).bgra, vec![100; 64]);
+    }
+    #[test]
+    fn a_black_and_white_icon_has_a_picture() {
+        // Black, transparent, white, inverted.
+        let bits = [0u8, 255, 0, 255, 0, 0, 255, 255];
+        let m = Pixels { w: 4, h: 2, bgra: bits.iter().flat_map(|b| [*b, *b, *b, 0]).collect() };
+        let p = from_mask(&m).unwrap();
+        assert_eq!((p.w, p.h), (4, 1));
+        assert_eq!(p.bgra.as_chunks::<4>().0, [[0, 0, 0, 255], [0; 4], [255; 4], [255; 4]]);
     }
 }

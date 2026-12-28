@@ -198,6 +198,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, accepted: bool, image: impl Fn(isize
             }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
                 o.hidden = r.state & NIS_HIDDEN.0 != 0;
+            } else if r.what == ADD {
+                // Added again without a word about hiding, it shows, as in Explorer.
+                o.hidden = false;
             }
             Some(before != list[i] || at.is_none())
         }
@@ -548,7 +551,16 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        let created = RegisterWindowMessageW(w!("TaskbarCreated"));
+        let _ = SendNotifyMessageW(HWND_BROADCAST, created, WPARAM(0), LPARAM(0));
+        // Some programs keep their icon in a window that only takes messages. No broadcast reaches those.
+        let mut after = None;
+        while let Ok(w) = FindWindowExW(Some(HWND_MESSAGE), after, None, None) {
+            after = Some(w);
+            if window_pid(id(w)) != std::process::id() {
+                let _ = PostMessageW(Some(w), created, WPARAM(0), LPARAM(0));
+            }
+        }
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
@@ -706,16 +718,26 @@ mod tests {
         assert_eq!(l[0].pin_key, key);
     }
     #[test]
+    fn a_hidden_icon_that_is_added_again_shows() {
+        let mut l = vec![];
+        let mut add = parse(&wire(ADD, 7, NIF_STATE.0, "")).unwrap();
+        (add.state, add.mask) = (NIS_HIDDEN.0, NIS_HIDDEN.0);
+        apply(&mut l, &add, false, |_| None, |_| String::new(), drop);
+        assert!(l[0].hidden);
+        apply(&mut l, &parse(&wire(ADD, 7, NIF_TIP.0, "x")).unwrap(), false, |_| None, |_| String::new(), drop);
+        assert!(!l[0].hidden);
+    }
+    #[test]
     fn a_numbered_icon_cannot_replace_or_delete_a_guid_icon() {
         let mut icons = vec![];
         let mut named = parse(&wire(ADD, 7, NIF_GUID.0 | NIF_TIP.0, "Named")).unwrap();
         named.guid = 5;
-        assert_eq!(apply(&mut icons, &named, |_| None, drop), Some(true));
+        assert_eq!(apply(&mut icons, &named, false, |_| None, |_| String::new(), drop), Some(true));
         let mut numbered = parse(&wire(ADD, 7, NIF_TIP.0, "Numbered")).unwrap();
-        assert_eq!(apply(&mut icons, &numbered, |_| None, drop), Some(true));
+        assert_eq!(apply(&mut icons, &numbered, false, |_| None, |_| String::new(), drop), Some(true));
         assert_eq!(icons.len(), 2);
         numbered.what = DELETE;
-        assert_eq!(apply(&mut icons, &numbered, |_| None, drop), Some(true));
+        assert_eq!(apply(&mut icons, &numbered, false, |_| None, |_| String::new(), drop), Some(true));
         assert_eq!(icons.len(), 1);
         assert_eq!(icons[0].tip, "Named");
     }
