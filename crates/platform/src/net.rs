@@ -307,6 +307,13 @@ fn merge_le(out: &mut Vec<Bluetooth>, d: Bluetooth) {
     }
 }
 
+/// A headset can be paired twice, and what is left of the other time neither connects nor plays anything. Windows does not show it either.
+fn without_leftovers(mut all: Vec<Bluetooth>) -> Vec<Bluetooth> {
+    let headsets: Vec<String> = all.iter().filter(|d| d.audio.is_some()).map(|d| d.name.clone()).collect();
+    all.retain(|d| d.audio.is_some() || d.connected || !headsets.contains(&d.name));
+    all
+}
+
 fn paired() -> Vec<Bluetooth> {
     const CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
     let filters = crate::bt_audio::filters();
@@ -330,7 +337,7 @@ fn paired() -> Vec<Bluetooth> {
             })
             .collect())
     };
-    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
+    let mut out = without_leftovers(ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default());
     for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
         merge_le(&mut out, d);
     }
@@ -349,7 +356,8 @@ fn paired() -> Vec<Bluetooth> {
         };
         for (name, v) in levels().unwrap_or_default() {
             if let Some(d) = out.iter_mut().find(|d| d.connected && name.starts_with(&d.name)) {
-                d.battery = Some(v.min(100));
+                // Each earbud may tell its own; the one that is empty first counts.
+                d.battery = Some(d.battery.map_or(v, |b| b.min(v)).min(100));
             }
         }
     }
@@ -523,12 +531,22 @@ mod tests {
         assert!(!a.repeated("Cafe", cafe));
     }
     #[test]
+    fn a_leftover_pairing_of_a_headset_is_not_shown() {
+        let d = |name: &str, audio: Option<u128>, connected| Bluetooth { name: name.into(), audio: audio.map(GUID::from_u128), connected, battery: None };
+        let real = d("Buds", Some(1), false);
+        assert_eq!(without_leftovers(vec![d("Buds", None, false), real.clone()]), std::slice::from_ref(&real));
+        // Two of the same kind, one that is in use, and those that are no headset all stay.
+        for all in [vec![real.clone(), d("Buds", Some(2), false)], vec![real, d("Buds", None, true)], vec![d("Pad", None, false), d("Pad", None, false)]] {
+            assert_eq!(without_leftovers(all.clone()), all);
+        }
+    }
+    #[test]
     fn le_companion_does_not_mask_audio_disconnect() {
         let headset = Bluetooth { name: "Headset".into(), audio: Some(GUID::from_u128(1)), ..Default::default() };
         let mut devices = vec![headset.clone()];
         merge_le(&mut devices, Bluetooth { connected: true, ..headset.clone() });
         merge_le(&mut devices, Bluetooth { connected: true, audio: None, ..headset.clone() });
-        assert_eq!(devices, [headset.clone()]);
+        assert_eq!(devices, std::slice::from_ref(&headset));
         merge_le(&mut devices, Bluetooth { connected: true, audio: Some(GUID::from_u128(2)), ..headset });
         assert_eq!(devices.len(), 2);
         assert!(devices[1].connected);
