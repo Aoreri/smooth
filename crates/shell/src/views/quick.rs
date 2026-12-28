@@ -46,7 +46,7 @@ fn loose_icon(ui: &mut Ui, i: usize, key: String, q: Rect) {
     s.tip = Some(tip);
     s.drag = Some(key.clone());
     if let Some(b) = ui.st.icon(&format!("tray:{i}")) {
-        ui.out.sprites.push(Sprite { key, r: q.center(16.0, 16.0), draw: Drawn::Icon(b, 1.0), magnify: false });
+        ui.out.sprites.push(Sprite { key, r: q.center(16.0, 16.0), draw: Drawn::Icon(b, 1.0), badge: None, magnify: false });
     }
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
