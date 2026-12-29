@@ -478,10 +478,22 @@ impl App {
         self.end_peek();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
-        if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
-            self.leave_menu();
-            // The menu was in the way of whatever is under it: this click only closed it.
-            return;
+        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu, _)))) {
+            let open = match &menu.what {
+                What::Menu(Menu::App(id)) => Some(id.as_str()),
+                _ => None,
+            };
+            let requested = match (button, hit) {
+                (Button::Right, Some((slot @ Slot::Bar(Island::Apps), Some(place)))) => self.screens[n].spot(slot, place).and_then(|(spot, _)| match &spot.alt {
+                    Act::Open(What::Menu(Menu::App(id))) => Some(id.as_str()),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            // Keep the keyboard until the release replaces the menu.
+            if !smooth_core::tasks::switch_menu(open, requested) {
+                return self.leave_menu();
+            }
         }
         let Some((slot, place)) = hit else {
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
